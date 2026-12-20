@@ -115,6 +115,8 @@ public final class VNCConnection: NSObjectOrAnyObject {
 			VNCPseudoEncodingType.desktopSize.rawValue: VNCProtocol.DesktopSizeEncoding(),
 			VNCPseudoEncodingType.desktopName.rawValue: VNCProtocol.DesktopNameEncoding(),
 			VNCPseudoEncodingType.cursor.rawValue: VNCProtocol.CursorEncoding(),
+			VNCProtocol.AppleDisplayInfoEncoding.type: VNCProtocol.AppleDisplayInfoEncoding(),
+			VNCProtocol.AppleDisplayLayoutEncoding.type: VNCProtocol.AppleDisplayLayoutEncoding(),
 			compressionLevelEncodingType: compressionLevelEncoding,
 			jpegQualityLevelEncodingType: jpegQualityLevelEncoding
 		]
@@ -175,6 +177,14 @@ public final class VNCConnection: NSObjectOrAnyObject {
             // TODO: Make configurable
 			VNCPseudoEncodingType.compressionLevel6.rawValue
 		])
+
+		if state.usesAppleScreenSharingProtocol {
+			// macOS sends the display layout (1105) only when 1101 is listed too.
+			encs.append(contentsOf: [
+				VNCProtocol.AppleDisplayInfoEncoding.type,
+				VNCProtocol.AppleDisplayLayoutEncoding.type
+			])
+		}
 
 		if usesTightEncoding {
             // TODO: Make configurable

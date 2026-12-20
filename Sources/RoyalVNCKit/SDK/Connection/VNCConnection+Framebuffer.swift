@@ -29,6 +29,12 @@ extension VNCConnection: VNCFramebufferDelegate {
 							screens: newScreens,
 							pixelFormat: framebuffer.sourcePixelFormat)
 	}
+
+	func framebuffer(_ framebuffer: VNCFramebuffer,
+					 didReceiveAppleDisplayLayout layout: VNCAppleDisplayLayout) {
+		(delegate as? VNCAppleDisplayLayoutDelegate)?.connection(self,
+																 didReceiveAppleDisplayLayout: layout)
+	}
 }
 
 extension VNCConnection {

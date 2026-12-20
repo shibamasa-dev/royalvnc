@@ -32,4 +32,9 @@ extension VNCConnection.State {
 	var isAppleRemoteDesktop: Bool {
 		return serverProtocolVersion?.isAppleRemoteDesktop ?? false
 	}
+
+	/// True when this client answered 003.889, so the session uses macOS Screen Sharing's own protocol.
+	var usesAppleScreenSharingProtocol: Bool {
+		return agreedProtocolVersion?.isAppleRemoteDesktop ?? false
+	}
 }

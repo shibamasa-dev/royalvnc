@@ -55,6 +55,15 @@ private extension VNCConnection {
 			case VNCProtocol.EndOfContinuousUpdates.messageType:
 				try await handleEndOfContinuousUpdatesMessage()
 
+			case VNCProtocol.AppleScreenSharing.miscStatusMessageType where state.usesAppleScreenSharingProtocol:
+				try await connection.readPadding(length: 1)
+
+				let length = try await connection.readUInt16()
+
+				if length > 0 {
+					_ = try await connection.read(length: .init(length))
+				}
+
 			default:
 				throw VNCError.protocol(.unsupportedServerToClientMessage(messageType: messageType))
 		}

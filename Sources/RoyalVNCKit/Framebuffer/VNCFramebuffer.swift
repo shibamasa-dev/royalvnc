@@ -422,6 +422,11 @@ extension VNCFramebuffer {
 		notifyDelegateCursorDidUpdate(cursor)
 	}
 
+	func updateAppleDisplayLayout(_ layout: VNCAppleDisplayLayout) {
+		delegate?.framebuffer(self,
+							  didReceiveAppleDisplayLayout: layout)
+	}
+
 	func resize(to newSize: VNCSize) {
 		let newScreens: [VNCScreen] = [
 			.init(id: 0,

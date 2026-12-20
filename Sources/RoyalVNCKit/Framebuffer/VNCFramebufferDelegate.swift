@@ -36,4 +36,8 @@ protocol VNCFramebufferDelegate: AnyObject {
     func framebuffer(_ framebuffer: VNCFramebuffer,
                      sizeDidChange newSize: VNCSize,
                      screens newScreens: [VNCScreen])
+
+    /// Called when a macOS Screen Sharing server reported its display arrangement (pseudo-encoding 1105).
+    func framebuffer(_ framebuffer: VNCFramebuffer,
+                     didReceiveAppleDisplayLayout layout: VNCAppleDisplayLayout)
 }

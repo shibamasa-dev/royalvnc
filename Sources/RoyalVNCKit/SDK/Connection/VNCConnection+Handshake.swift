@@ -35,8 +35,11 @@ private extension VNCConnection {
 			let clientProtocolVersion: VNCProtocol.ProtocolVersion
 			let maxSupportedProtocolVersion = maxSupportedProtocolVersion
 
-			// The max. protocol version we currently support is 3.8, so check if the server is within those limits, otherwise downgrade to 3.8
-			if serverProtocolVersion.majorVersion <= maxSupportedProtocolVersion.majorVersion,
+			// The max. protocol version we currently support is 3.8, so check if the server is within those limits, otherwise downgrade to 3.8.
+			// macOS Screen Sharing (003.889) is answered with its own version: only then does it report every display and let the pointer leave the main display.
+			if serverProtocolVersion.isAppleRemoteDesktop {
+				clientProtocolVersion = serverProtocolVersion
+			} else if serverProtocolVersion.majorVersion <= maxSupportedProtocolVersion.majorVersion,
 			   serverProtocolVersion.minorVersion <= maxSupportedProtocolVersion.minorVersion {
 				// Server reported a protocol version equal or lower to 3.8, use it
 				clientProtocolVersion = serverProtocolVersion
@@ -236,8 +239,12 @@ private extension VNCConnection {
 		let isShared = settings.isShared
 
 		do {
-			try await VNCProtocol.ClientInit.send(connection: connection,
-												  isShared: isShared)
+			if state.usesAppleScreenSharingProtocol {
+				try await connection.write(value: VNCProtocol.AppleScreenSharing.clientInit)
+			} else {
+				try await VNCProtocol.ClientInit.send(connection: connection,
+													  isShared: isShared)
+			}
 		} catch {
 			throw VNCError.ConnectionError.closedDuringHandshake(handshakingPhase: "Send Client Init",
 																 underlyingError: error)
@@ -253,7 +260,8 @@ private extension VNCConnection {
 
 		do {
 			serverInit = try await VNCProtocol.ServerInit.receive(connection: connection,
-																  isTightSecurityEnabled: state.isTightSecurityEnabled)
+																  isTightSecurityEnabled: state.isTightSecurityEnabled,
+																  usesAppleScreenSharingProtocol: state.usesAppleScreenSharingProtocol)
 		} catch {
 			throw VNCError.ConnectionError.closedDuringHandshake(handshakingPhase: "Receive Server Init",
 																 underlyingError: error)
@@ -278,6 +286,17 @@ private extension VNCConnection {
 		state.serverPixelFormat = serverPixelFormat
 		state.pixelFormat = clientPixelFormat
 
+		if state.usesAppleScreenSharingProtocol {
+			do {
+				try await connection.write(data: VNCProtocol.AppleScreenSharing.viewerInfo)
+				try await connection.write(data: VNCProtocol.AppleScreenSharing.setModeControl)
+				try await connection.write(data: VNCProtocol.AppleScreenSharing.setDisplayAll)
+			} catch {
+				throw VNCError.ConnectionError.closedDuringHandshake(handshakingPhase: "Send Apple Screen Sharing Prelude",
+																	 underlyingError: error)
+			}
+		}
+
 		do {
 			try await sendSetPixelFormat(clientPixelFormat)
 		} catch {
@@ -289,6 +308,14 @@ private extension VNCConnection {
 
 		do {
 			try await sendSetEncodings(supportedEncodingTypes)
+
+			if state.usesAppleScreenSharingProtocol {
+				// The display layout (1105) arrived only with both of these on the Mac it was tried on.
+				// Whether SetDisplay needs to be sent again has not been isolated; it is kept as tried.
+				try await connection.write(data: VNCProtocol.AppleScreenSharing.autoFramebufferUpdate(width: serverInit.framebufferWidth,
+																									   height: serverInit.framebufferHeight))
+				try await connection.write(data: VNCProtocol.AppleScreenSharing.setDisplayAll)
+			}
 		} catch {
 			throw VNCError.ConnectionError.closedDuringHandshake(handshakingPhase: "Send Set Encodings",
 																 underlyingError: error)

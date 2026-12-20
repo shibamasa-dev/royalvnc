@@ -41,3 +41,20 @@ extension VNCProtocol {
         static let wheelRight = button7
 	}
 }
+
+extension VNCProtocol.MousePointerButton {
+	/// The same buttons with the middle (bit 1) and right (bit 2) bits exchanged.
+	var swappingMiddleAndRight: Self {
+		var swapped = subtracting([.middle, .right])
+
+		if contains(.middle) {
+			swapped.insert(.right)
+		}
+
+		if contains(.right) {
+			swapped.insert(.middle)
+		}
+
+		return swapped
+	}
+}
