@@ -109,11 +109,17 @@ public struct VNCRectangleHeader: Equatable {
 final class TransportNetworkConnection: NetworkConnection {
 	let transport: VNCTransport
 
-	private(set) var status = NetworkConnectionStatus.setup
+	// The transport reports on its queue while `beginDisconnecting` clears the handler from any thread.
+	private let lock = NSLock()
+	private var _status = NetworkConnectionStatus.setup
 	private var statusUpdateHandler: NetworkConnectionStatusUpdateHandler?
 
 	init(transport: VNCTransport) {
 		self.transport = transport
+	}
+
+	var status: NetworkConnectionStatus {
+		lock.withLock { _status }
 	}
 
 	var isReady: Bool {
@@ -121,7 +127,7 @@ final class TransportNetworkConnection: NetworkConnection {
 	}
 
 	func setStatusUpdateHandler(_ statusUpdateHandler: NetworkConnectionStatusUpdateHandler?) {
-		self.statusUpdateHandler = statusUpdateHandler
+		lock.withLock { self.statusUpdateHandler = statusUpdateHandler }
 	}
 
 	func start(queue: DispatchQueue) {
@@ -137,8 +143,13 @@ final class TransportNetworkConnection: NetworkConnection {
 				case .cancelled: status = .cancelled
 			}
 
-			self.status = status
-			self.statusUpdateHandler?(status)
+			let statusUpdateHandler = self.lock.withLock {
+				self._status = status
+
+				return self.statusUpdateHandler
+			}
+
+			statusUpdateHandler?(status)
 		}
 	}
 
@@ -150,6 +161,14 @@ final class TransportNetworkConnection: NetworkConnection {
 			  maximumLength: Int) async throws -> Data {
 		let data = try await transport.read(minimumLength: minimumLength,
 											maximumLength: maximumLength)
+
+		// The same checks as NWConnection's read: the protocol code reads exactly what it asked for.
+		guard !data.isEmpty else { throw VNCError.connection(.closed) }
+
+		guard data.count >= minimumLength,
+			  data.count <= maximumLength else {
+			throw VNCError.protocol(.invalidData)
+		}
 
 		// The protocol code indexes from 0; a transport may return a slice of its buffer.
 		return data.startIndex == 0 ? data : Data(data)

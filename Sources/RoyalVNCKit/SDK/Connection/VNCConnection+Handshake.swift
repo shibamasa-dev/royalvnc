@@ -7,6 +7,9 @@ import Foundation
 // MARK: - Entry Point for Handshaking Phase
 extension VNCConnection {
 	func handshake() async throws {
+		// Dropped here, on the handshake's own task, also when the handshake fails or is cancelled.
+		defer { state.ardSessionKey = nil }
+
 		try await receiveProtocolVersion()
 	}
 }

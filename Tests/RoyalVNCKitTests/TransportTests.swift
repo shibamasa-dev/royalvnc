@@ -119,6 +119,22 @@ final class TransportTests: XCTestCase {
 		}
 	}
 
+	func testDisconnectsWhenTheTransportReturnsNoBytes() throws {
+		let transport = ScriptedTransport(script: Self.appleHandshakeWithoutAuthentication)
+		transport.setup = { _ in true }
+
+		let session = Session(transport: transport)
+		session.waitForWrites(self) { $0.framebufferUpdateRequests >= 1 }
+
+		// A transport at the end of its stream that answers the next read with empty data.
+		transport.endStream()
+
+		let error = try XCTUnwrap(session.waitForDisconnection(self) as? VNCError)
+		guard case .connection(.closed) = error else {
+			return XCTFail("\(error)")
+		}
+	}
+
 	func testTheTransportReadsAMessageOfAnUnknownType() {
 		let transport = ScriptedTransport(script: Self.appleHandshakeWithoutAuthentication)
 		transport.setup = { _ in true }
@@ -222,6 +238,7 @@ private final class ScriptedTransport: VNCTransport {
 	private var incoming: Data
 	private var pendingRead: (minimumLength: Int, maximumLength: Int, continuation: CheckedContinuation<Data, Error>)?
 	private var isCancelled = false
+	private var isEnded = false
 	private var _written = Data()
 
 	init(script: Data) {
@@ -244,6 +261,18 @@ private final class ScriptedTransport: VNCTransport {
 		}
 
 		resumption.map { $0.0.resume(returning: $0.1) }
+	}
+
+	/// Answers the pending read, and every read that cannot be served from now on, with empty data.
+	func endStream() {
+		let continuation = lock.withLock {
+			isEnded = true
+			defer { pendingRead = nil }
+
+			return pendingRead?.continuation
+		}
+
+		continuation?.resume(returning: Data())
 	}
 
 	var isReady: Bool {
@@ -269,6 +298,8 @@ private final class ScriptedTransport: VNCTransport {
 		try await withCheckedThrowingContinuation { continuation in
 			let data: Data? = lock.withLock {
 				guard incoming.count >= minimumLength else {
+					if isEnded { return Data() }
+
 					pendingRead = (minimumLength, maximumLength, continuation)
 
 					return nil
