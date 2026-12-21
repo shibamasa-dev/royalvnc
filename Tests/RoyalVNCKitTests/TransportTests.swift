@@ -303,12 +303,13 @@ private final class ScriptedTransport: VNCTransport {
 		try await unknownMessage?(type) ?? false
 	}
 
-	/// Call with the lock held.
+	/// Call with the lock held. Returns a slice that does not start at index 0, as a transport reading
+	/// out of a larger buffer would.
 	private func take(_ maximumLength: Int) -> Data {
 		let data = Data(incoming.prefix(maximumLength))
 		incoming = Data(incoming.dropFirst(data.count))
 
-		return data
+		return (Data([0]) + data).dropFirst()
 	}
 }
 
@@ -318,6 +319,8 @@ private final class Session: NSObject, VNCConnectionDelegate {
 	private let connection: VNCConnection
 	private let lock = NSLock()
 	private var disconnection: ((Error?) -> Void)?
+	/// Set when the connection reports `disconnected` before anyone waits for it.
+	private var disconnectionResult: Result<Error?, Never>?
 	private var _updatedRegions = [[UInt16]]()
 
 	/// x, y, width and height of each framebuffer update reported to the delegate.
@@ -367,9 +370,14 @@ private final class Session: NSObject, VNCConnectionDelegate {
 		var error: Error?
 
 		lock.withLock {
-			disconnection = {
-				error = $0
+			if case .success(let result) = disconnectionResult {
+				error = result
 				expectation.fulfill()
+			} else {
+				disconnection = {
+					error = $0
+					expectation.fulfill()
+				}
 			}
 		}
 
@@ -387,6 +395,10 @@ private final class Session: NSObject, VNCConnectionDelegate {
 
 		let disconnection = lock.withLock {
 			defer { self.disconnection = nil }
+
+			if self.disconnection == nil {
+				disconnectionResult = .success(connectionState.error)
+			}
 
 			return self.disconnection
 		}

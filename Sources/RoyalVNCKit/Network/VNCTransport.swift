@@ -16,7 +16,8 @@ public protocol VNCTransport: AnyObject {
 	/// True while bytes can be read and written.
 	var isReady: Bool { get }
 
-	/// Starts connecting and reports each status change. `ready` starts the RFB handshake.
+	/// Starts connecting and reports each status change. `ready` starts the RFB handshake, so report it
+	/// once per connection.
 	func start(queue: DispatchQueue,
 			   statusUpdateHandler: @escaping (VNCTransportStatus) -> Void)
 
@@ -41,6 +42,8 @@ public protocol VNCTransport: AnyObject {
 	func sendAppleScreenSharingSetup(_ setup: VNCAppleScreenSharingSetup) async throws -> Bool
 
 	/// Called with the header of a FramebufferUpdate rectangle whose encoding RoyalVNCKit does not know.
+	/// Meant for rectangles that carry no pixels (keys, metadata): the framebuffer is not changed, so a
+	/// rectangle that does carry pixels leaves the old ones in place.
 	///
 	/// Read the rectangle's body from this transport and return true to go on with the next rectangle.
 	/// Return false to fail the connection with an unsupported-encoding error, as without a transport.
@@ -145,8 +148,11 @@ final class TransportNetworkConnection: NetworkConnection {
 
 	func read(minimumLength: Int,
 			  maximumLength: Int) async throws -> Data {
-		try await transport.read(minimumLength: minimumLength,
-								 maximumLength: maximumLength)
+		let data = try await transport.read(minimumLength: minimumLength,
+											maximumLength: maximumLength)
+
+		// The protocol code indexes from 0; a transport may return a slice of its buffer.
+		return data.startIndex == 0 ? data : Data(data)
 	}
 
 	func write(data: Data) async throws {

@@ -326,6 +326,7 @@ extension VNCConnection {
 		guard !state.disconnectRequested else { return }
 
 		state.disconnectRequested = true
+		state.ardSessionKey = nil
 		updateConnectionState(.disconnecting)
 
 		connection.setStatusUpdateHandler(nil)

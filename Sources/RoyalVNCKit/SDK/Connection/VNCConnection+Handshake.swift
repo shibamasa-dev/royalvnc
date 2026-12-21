@@ -194,7 +194,8 @@ private extension VNCConnection {
 		let sessionKey = try await auth.send(connection: connection,
 											 credential: credential)
 
-		if transport != nil {
+		if transport != nil,
+		   state.usesAppleScreenSharingProtocol {
 			state.ardSessionKey = sessionKey
 		}
 	}
@@ -354,12 +355,21 @@ private extension VNCConnection {
 
 		state.ardSessionKey = nil
 
+		let sent: Bool
+
 		do {
-			return try await transport.sendAppleScreenSharingSetup(setup)
+			sent = try await transport.sendAppleScreenSharingSetup(setup)
 		} catch {
 			throw VNCError.ConnectionError.closedDuringHandshake(handshakingPhase: "Send Apple Screen Sharing Setup",
 																 underlyingError: error)
 		}
+
+		// The app may have disconnected while the transport was sending; then no framebuffer follows.
+		guard !state.disconnectRequested else {
+			throw VNCError.connection(.cancelled)
+		}
+
+		return sent
 	}
 
 	func createFramebuffer(serverInit: VNCProtocol.ServerInit,
