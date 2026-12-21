@@ -12,11 +12,15 @@ extension VNCProtocol.ARDAuthentication {
     struct Authentication {
         let cipherText: Data
         let publicKey: Data
+        /// MD5 of the shared secret: the AES key of the credentials.
+        let sessionKey: Data
 
         private init(cipherText: Data,
-                     publicKey: Data) {
+                     publicKey: Data,
+                     sessionKey: Data) {
             self.cipherText = cipherText
             self.publicKey = publicKey
+            self.sessionKey = sessionKey
         }
 
         init?(agreement: DiffieHellmanKeyAgreement,
@@ -112,7 +116,8 @@ extension VNCProtocol.ARDAuthentication {
 			}
 
             self.init(cipherText: cipherText,
-                      publicKey: agreement.publicKey)
+                      publicKey: agreement.publicKey,
+                      sessionKey: secretHash)
         }
     }
 }

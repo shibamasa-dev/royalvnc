@@ -7,6 +7,9 @@ import Foundation
 // MARK: - Entry Point for Handshaking Phase
 extension VNCConnection {
 	func handshake() async throws {
+		// Dropped here, on the handshake's own task, also when the handshake fails or is cancelled.
+		defer { state.ardSessionKey = nil }
+
 		try await receiveProtocolVersion()
 	}
 }
@@ -35,8 +38,11 @@ private extension VNCConnection {
 			let clientProtocolVersion: VNCProtocol.ProtocolVersion
 			let maxSupportedProtocolVersion = maxSupportedProtocolVersion
 
-			// The max. protocol version we currently support is 3.8, so check if the server is within those limits, otherwise downgrade to 3.8
-			if serverProtocolVersion.majorVersion <= maxSupportedProtocolVersion.majorVersion,
+			// The max. protocol version we currently support is 3.8, so check if the server is within those limits, otherwise downgrade to 3.8.
+			// macOS Screen Sharing (003.889) is answered with its own version: only then does it report every display and let the pointer leave the main display.
+			if serverProtocolVersion.isAppleRemoteDesktop {
+				clientProtocolVersion = serverProtocolVersion
+			} else if serverProtocolVersion.majorVersion <= maxSupportedProtocolVersion.majorVersion,
 			   serverProtocolVersion.minorVersion <= maxSupportedProtocolVersion.minorVersion {
 				// Server reported a protocol version equal or lower to 3.8, use it
 				clientProtocolVersion = serverProtocolVersion
@@ -188,8 +194,13 @@ private extension VNCConnection {
 
 		let credential = try await askDelegateForUsernamePasswordCredential(authenticationType: auth.authenticationType)
 
-		try await auth.send(connection: connection,
-							credential: credential)
+		let sessionKey = try await auth.send(connection: connection,
+											 credential: credential)
+
+		if transport != nil,
+		   state.usesAppleScreenSharingProtocol {
+			state.ardSessionKey = sessionKey
+		}
 	}
 
 	func performUltraVNCMSLogonIIAuthentication() async throws {
@@ -236,8 +247,12 @@ private extension VNCConnection {
 		let isShared = settings.isShared
 
 		do {
-			try await VNCProtocol.ClientInit.send(connection: connection,
-												  isShared: isShared)
+			if state.usesAppleScreenSharingProtocol {
+				try await connection.write(value: VNCProtocol.AppleScreenSharing.clientInit)
+			} else {
+				try await VNCProtocol.ClientInit.send(connection: connection,
+													  isShared: isShared)
+			}
 		} catch {
 			throw VNCError.ConnectionError.closedDuringHandshake(handshakingPhase: "Send Client Init",
 																 underlyingError: error)
@@ -253,7 +268,8 @@ private extension VNCConnection {
 
 		do {
 			serverInit = try await VNCProtocol.ServerInit.receive(connection: connection,
-																  isTightSecurityEnabled: state.isTightSecurityEnabled)
+																  isTightSecurityEnabled: state.isTightSecurityEnabled,
+																  usesAppleScreenSharingProtocol: state.usesAppleScreenSharingProtocol)
 		} catch {
 			throw VNCError.ConnectionError.closedDuringHandshake(handshakingPhase: "Receive Server Init",
 																 underlyingError: error)
@@ -278,6 +294,25 @@ private extension VNCConnection {
 		state.serverPixelFormat = serverPixelFormat
 		state.pixelFormat = clientPixelFormat
 
+		if try await transportSentAppleScreenSharingSetup(serverInit: serverInit,
+														   pixelFormat: clientPixelFormat) {
+			try createFramebuffer(serverInit: serverInit,
+								  pixelFormat: clientPixelFormat)
+
+			return
+		}
+
+		if state.usesAppleScreenSharingProtocol {
+			do {
+				try await connection.write(data: VNCProtocol.AppleScreenSharing.viewerInfo)
+				try await connection.write(data: VNCProtocol.AppleScreenSharing.setModeControl)
+				try await connection.write(data: VNCProtocol.AppleScreenSharing.setDisplayAll)
+			} catch {
+				throw VNCError.ConnectionError.closedDuringHandshake(handshakingPhase: "Send Apple Screen Sharing Prelude",
+																	 underlyingError: error)
+			}
+		}
+
 		do {
 			try await sendSetPixelFormat(clientPixelFormat)
 		} catch {
@@ -289,18 +324,66 @@ private extension VNCConnection {
 
 		do {
 			try await sendSetEncodings(supportedEncodingTypes)
+
+			if state.usesAppleScreenSharingProtocol {
+				// The display layout (1105) arrived only with both of these on the Mac it was tried on.
+				// Whether SetDisplay needs to be sent again has not been isolated; it is kept as tried.
+				try await connection.write(data: VNCProtocol.AppleScreenSharing.autoFramebufferUpdate(width: serverInit.framebufferWidth,
+																									   height: serverInit.framebufferHeight))
+				try await connection.write(data: VNCProtocol.AppleScreenSharing.setDisplayAll)
+			}
 		} catch {
 			throw VNCError.ConnectionError.closedDuringHandshake(handshakingPhase: "Send Set Encodings",
 																 underlyingError: error)
 		}
 
+		try createFramebuffer(serverInit: serverInit,
+							  pixelFormat: clientPixelFormat)
+	}
+
+	/// Asks the transport, if any, to send what follows ServerInit on macOS Screen Sharing.
+	/// False when there is no transport, the server is not macOS Screen Sharing or the transport declined.
+	func transportSentAppleScreenSharingSetup(serverInit: VNCProtocol.ServerInit,
+											  pixelFormat: VNCProtocol.PixelFormat) async throws -> Bool {
+		guard let transport,
+			  state.usesAppleScreenSharingProtocol else {
+			return false
+		}
+
+		let setup = VNCAppleScreenSharingSetup(sessionKey: state.ardSessionKey,
+											   framebufferWidth: serverInit.framebufferWidth,
+											   framebufferHeight: serverInit.framebufferHeight,
+											   setPixelFormat: VNCProtocol.SetPixelFormat(pixelFormat: pixelFormat).data,
+											   setEncodings: VNCProtocol.SetEncodings(encodingTypes: try orderedEncodingTypes()).data)
+
+		state.ardSessionKey = nil
+
+		let sent: Bool
+
+		do {
+			sent = try await transport.sendAppleScreenSharingSetup(setup)
+		} catch {
+			throw VNCError.ConnectionError.closedDuringHandshake(handshakingPhase: "Send Apple Screen Sharing Setup",
+																 underlyingError: error)
+		}
+
+		// The app may have disconnected while the transport was sending; then no framebuffer follows.
+		guard !state.disconnectRequested else {
+			throw VNCError.connection(.cancelled)
+		}
+
+		return sent
+	}
+
+	func createFramebuffer(serverInit: VNCProtocol.ServerInit,
+						   pixelFormat: VNCProtocol.PixelFormat) throws {
 		let framebufferSize = VNCSize(width: serverInit.framebufferWidth,
 									  height: serverInit.framebufferHeight)
 
         let newFramebuffer = try VNCFramebuffer(logger: logger,
                                                 size: framebufferSize,
                                                 screens: [ ],
-                                                pixelFormat: clientPixelFormat,
+                                                pixelFormat: pixelFormat,
                                                 allocator: framebufferAllocator)
 
 		newFramebuffer.delegate = self

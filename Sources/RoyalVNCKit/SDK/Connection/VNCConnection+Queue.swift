@@ -52,7 +52,12 @@ extension VNCConnection {
 						   position: VNCProtocol.MousePosition) {
 		guard settings.inputMode != .none else { return }
 
-		let pointerEvent = VNCProtocol.PointerEvent(buttons: buttons,
+		// macOS Screen Sharing reads the button mask in Quartz order, where bit 1 is the right button.
+		let wireButtons = state.usesAppleScreenSharingProtocol
+			? buttons.swappingMiddleAndRight
+			: buttons
+
+		let pointerEvent = VNCProtocol.PointerEvent(buttons: wireButtons,
 													position: position)
 
 		enqueueClientToServerMessage(pointerEvent)
