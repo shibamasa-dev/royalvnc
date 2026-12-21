@@ -55,7 +55,8 @@ public func rvnc_connection_create(_ settings: rvnc_settings_t,
         connection = VNCConnection(settings: settingsSwift,
                                    logger: loggerSwift,
                                    framebufferAllocator: framebufferAllocatorSwift,
-                                   context: context)
+                                   context: context,
+                                   transport: nil)
     } else {
         connection = VNCConnection(settings: settingsSwift,
                                    framebufferAllocator: framebufferAllocatorSwift,

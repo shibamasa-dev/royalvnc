@@ -65,6 +65,11 @@ private extension VNCConnection {
 				}
 
 			default:
+				if let transport,
+				   try await transport.receiveUnknownMessage(type: messageType) {
+					return
+				}
+
 				throw VNCError.protocol(.unsupportedServerToClientMessage(messageType: messageType))
 		}
 	}
@@ -79,6 +84,7 @@ private extension VNCConnection {
 		let framebufferUpdate = try await VNCProtocol.FramebufferUpdate.receive(connection: connection,
 																				framebuffer: framebuffer,
 																				encodings: encodings,
+																				unknownRectangleHandler: unknownRectangleHandler,
 																				logger: logger)
 
 		logger.logDebug("Received Framebuffer Update: \(framebufferUpdate)")
@@ -89,6 +95,15 @@ private extension VNCConnection {
 		*/
 
 		try await sendFramebufferUpdateRequest()
+	}
+
+	/// The transport's handler for rectangles of encodings RoyalVNCKit does not know; nil without a transport.
+	var unknownRectangleHandler: ((VNCProtocol.Rectangle) async throws -> Bool)? {
+		guard let transport else { return nil }
+
+		return { rectangle in
+			try await transport.receiveUnknownRectangle(.init(rectangle))
+		}
 	}
 
 	func handleSetColourMapEntriesMessage() async throws {

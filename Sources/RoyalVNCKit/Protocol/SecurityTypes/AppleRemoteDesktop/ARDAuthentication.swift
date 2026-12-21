@@ -53,8 +53,9 @@ extension VNCProtocol.ARDAuthentication {
 		return auth
 	}
 
+	/// Returns the session key (see `Authentication.sessionKey`).
 	func send(connection: NetworkConnectionWriting,
-			  credential: VNCUsernamePasswordCredential) async throws {
+			  credential: VNCUsernamePasswordCredential) async throws -> Data {
 		let authentication = try authenticate(credential: credential)
 
 		let cipherText = authentication.cipherText
@@ -63,6 +64,8 @@ extension VNCProtocol.ARDAuthentication {
 		try await Self.sendResponse(connection: connection,
 									cipherText: cipherText,
 									publicKey: publicKey)
+
+		return authentication.sessionKey
 	}
 }
 
