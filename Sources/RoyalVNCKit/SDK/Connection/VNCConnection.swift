@@ -70,7 +70,18 @@ public final class VNCConnection: NSObjectOrAnyObject {
 
     var mouseButtonState: VNCProtocol.MousePointerButton = [ ]
 
-    lazy var connection: some NetworkConnection = {
+    /// Set by `init(settings:transport:)`: the connection's bytes go through it instead of RoyalVNCKit's own TCP connection.
+    let transport: VNCTransport?
+
+    lazy var connection: any NetworkConnection = {
+        if let transport {
+            let connection = TransportNetworkConnection(transport: transport)
+
+            connection.setStatusUpdateHandler(connectionStatusDidChange)
+
+            return connection
+        }
+
         let connectionSettings = NetworkConnectionSettings(connectionTimeout: 15,
                                                            host: settings.hostname,
                                                            port: settings.port)
@@ -204,8 +215,10 @@ public final class VNCConnection: NSObjectOrAnyObject {
     public init(settings: Settings,
                 logger: VNCLogger,
                 framebufferAllocator: VNCFramebufferAllocator?,
-                context: UnsafeMutableRawPointer?) {
+                context: UnsafeMutableRawPointer?,
+                transport: VNCTransport?) {
         self.settings = settings
+        self.transport = transport
 
         logger.isDebugLoggingEnabled = settings.isDebugLoggingEnabled
 
@@ -238,7 +251,8 @@ public final class VNCConnection: NSObjectOrAnyObject {
         self.init(settings: settings,
                   logger: logger,
                   framebufferAllocator: nil,
-                  context: nil)
+                  context: nil,
+                  transport: nil)
 	}
 
 #if canImport(ObjectiveC)
@@ -259,16 +273,29 @@ public final class VNCConnection: NSObjectOrAnyObject {
     public convenience init(settings: Settings,
                             framebufferAllocator: VNCFramebufferAllocator?,
                             context: UnsafeMutableRawPointer?) {
-#if canImport(OSLog)
-        let logger = VNCOSLogLogger()
-#else
-        let logger = VNCPrintLogger()
-#endif
-
         self.init(settings: settings,
-                  logger: logger,
+                  logger: Self.makeDefaultLogger(),
                   framebufferAllocator: framebufferAllocator,
-                  context: context)
+                  context: context,
+                  transport: nil)
+    }
+
+    /// A connection whose bytes go through `transport` instead of a TCP connection of its own.
+    public convenience init(settings: Settings,
+                            transport: VNCTransport) {
+        self.init(settings: settings,
+                  logger: Self.makeDefaultLogger(),
+                  framebufferAllocator: nil,
+                  context: nil,
+                  transport: transport)
+    }
+
+    private static func makeDefaultLogger() -> VNCLogger {
+#if canImport(OSLog)
+        VNCOSLogLogger()
+#else
+        VNCPrintLogger()
+#endif
     }
     
     public convenience init(settings: Settings,

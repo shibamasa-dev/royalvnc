@@ -17,6 +17,7 @@ extension VNCProtocol.FramebufferUpdate {
 	static func receive(connection: NetworkConnectionReading,
 						framebuffer: VNCFramebuffer,
 						encodings: Encodings,
+						unknownRectangleHandler: ((VNCProtocol.Rectangle) async throws -> Bool)?,
 						logger: VNCLogger) async throws -> Self {
 		try await connection.readPadding()
 		let numberOfRectangles = try await connection.readUInt16()
@@ -47,6 +48,11 @@ extension VNCProtocol.FramebufferUpdate {
 			let encodingType = rectangle.encodingType
 
 			guard let encoding = encodings[.init(encodingType)] else {
+				if let unknownRectangleHandler,
+				   try await unknownRectangleHandler(rectangle) {
+					continue
+				}
+
 				throw VNCError.protocol(.unsupportedEncoding(encodingType: .init(encodingType)))
 			}
 

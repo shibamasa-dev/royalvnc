@@ -21,6 +21,9 @@ extension VNCConnection {
 
 		var desktopName: String?
 
+		/// Kept only for a transport's `sendAppleScreenSharingSetup`, and dropped once handed to it.
+		var ardSessionKey: Data?
+
 		var incrementalUpdatesEnabled = false
 
 		var areContinuousUpdatesSupported = false
