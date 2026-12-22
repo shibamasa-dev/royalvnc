@@ -55,7 +55,7 @@ public protocol VNCTransport: AnyObject {
 	/// Returns the point of the framebuffer the rectangle's coordinates count from. macOS Screen Sharing sends
 	/// a single display (SetDisplay without "combine") from (0, 0); a transport that selected one returns the
 	/// display's place in the framebuffer. The source of a CopyRect counts from the same point. A rectangle that
-	/// ends up outside the framebuffer is decoded but not drawn. Returns (0, 0) unless implemented.
+	/// does not fit in the framebuffer there is read, but neither drawn nor reported as an update. Returns (0, 0) unless implemented.
 	func origin(of header: VNCRectangleHeader) -> VNCPoint
 
 	/// Called after the type byte of a server message RoyalVNCKit does not know.

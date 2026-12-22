@@ -115,12 +115,15 @@ final class TransportTests: XCTestCase {
 		session.waitForWrites(self) { $0.framebufferUpdateRequests >= 1 }
 
 		// Raw 2×1 at (0, 0) placed at (10, 20), a CopyRect of it to (0, 4) of the same origin, Raw 1×1 at (0, 0)
-		// left where it is, and Raw 3×1 that would reach past the right edge of the 64 pixels.
-		var update = Data([0x00, 0x00, 0x00, 0x04])
+		// left where it is, then Raw and RRE 3×1 that would reach past the right edge of the 64 pixels. The one
+		// subrectangle of the RRE, 1×1 at its left, would fit.
+		var update = Data([0x00, 0x00, 0x00, 0x05])
 		update += Self.rectangleHeader(width: 2, height: 1, encoding: 0) + Data([1, 2, 3, 0, 4, 5, 6, 0])
 		update += Self.rectangleHeader(y: 4, width: 2, height: 1, encoding: 1) + Data([0, 0, 0, 0])
 		update += Self.rectangleHeader(width: 1, height: 1, encoding: 0) + Data([7, 8, 9, 0])
 		update += Self.rectangleHeader(width: 3, height: 1, encoding: 0) + Data(repeating: 0xEE, count: 12)
+		update += Self.rectangleHeader(width: 3, height: 1, encoding: 2)
+			+ Data([0, 0, 0, 1]) + Data(repeating: 0xEE, count: 8) + Data([0, 0, 0, 0, 0, 1, 0, 1])
 		transport.receive(update)
 
 		session.waitForWrites(self) { $0.framebufferUpdateRequests >= 2 }
@@ -136,7 +139,7 @@ final class TransportTests: XCTestCase {
 		XCTAssertEqual(pixels(x: 10, y: 24, count: 2), [1, 2, 3, 255, 4, 5, 6, 255])
 		XCTAssertEqual(pixels(x: 0, y: 0, count: 1), [7, 8, 9, 255])
 		XCTAssertFalse(pixels(x: 0, y: 0, count: Int(Self.width) * Int(Self.height)).contains(0xEE))
-		XCTAssertEqual(session.updatedRegions.prefix(3), [[10, 20, 2, 1], [10, 24, 2, 1], [0, 0, 1, 1]])
+		XCTAssertEqual(session.updatedRegions, [[10, 20, 2, 1], [10, 24, 2, 1], [0, 0, 1, 1]])
 		session.close()
 	}
 

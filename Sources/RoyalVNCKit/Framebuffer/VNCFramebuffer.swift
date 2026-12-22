@@ -104,8 +104,11 @@ public final class VNCFramebuffer: NSObjectOrAnyObject {
     private var regionsUpdatedInBatch = [VNCRegion]()
 
 	/// The point the regions of `update`, `copy`, `fill` and `didUpdate` count from (`VNCTransport.origin(of:)`).
-	/// Touched only by the task that reads the updates.
-	var updateOrigin = VNCPoint.zero
+	/// Touched only by the task that reads the updates, as is `dropsUpdates`.
+	private var updateOrigin = VNCPoint.zero
+
+	/// Whether those four do nothing, because the rectangle being decoded does not fit in the framebuffer.
+	private var dropsUpdates = false
     
 #if canImport(CoreGraphics)
 	private static let rgbColorSpace = CGColorSpaceCreateDeviceRGB()
@@ -286,8 +289,22 @@ public extension VNCFramebuffer {
 
 // MARK: - Internal API
 extension VNCFramebuffer {
+	/// Sets where the rectangle decoded next goes. One that does not fit there is dropped as a whole: its encoding
+	/// may write it in parts, of which some would fit.
+	func beginRectangle(_ region: VNCRegion,
+						origin: VNCPoint) {
+		updateOrigin = origin
+		dropsUpdates = !isValidRegion(region.offset(by: origin))
+
+		if dropsUpdates {
+			logger.logDebug("Dropping rectangle \(region) at \(origin): it does not fit in the framebuffer")
+		}
+	}
+
 	func update(region: VNCRegion,
 				data: inout Data) {
+		guard !dropsUpdates else { return }
+
 		let region = region.offset(by: updateOrigin)
 
 		logger.logDebug("Framebuffer Update Region \(region)")
@@ -305,6 +322,8 @@ extension VNCFramebuffer {
 
 	func copy(region sourceRegion: VNCRegion,
 			  to destinationRegion: VNCRegion) {
+		guard !dropsUpdates else { return }
+
 		let sourceRegion = sourceRegion.offset(by: updateOrigin)
 		let destinationRegion = destinationRegion.offset(by: updateOrigin)
 
@@ -329,6 +348,8 @@ extension VNCFramebuffer {
 
 	func fill(region: VNCRegion,
 			  withPixel pixelData: inout Data) {
+		guard !dropsUpdates else { return }
+
 		let region = region.offset(by: updateOrigin)
 
 		logger.logDebug("Framebuffer Fill Region \(region)")
@@ -416,6 +437,8 @@ extension VNCFramebuffer {
 	}
 
 	func didUpdate(region: VNCRegion) {
+		guard !dropsUpdates else { return }
+
 		let region = region.offset(by: updateOrigin)
 
         guard !isBatchingUpdates else {
