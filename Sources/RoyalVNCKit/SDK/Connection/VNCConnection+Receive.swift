@@ -85,6 +85,7 @@ private extension VNCConnection {
 																				framebuffer: framebuffer,
 																				encodings: encodings,
 																				unknownRectangleHandler: unknownRectangleHandler,
+																				rectangleOrigin: rectangleOrigin,
 																				logger: logger)
 
 		logger.logDebug("Received Framebuffer Update: \(framebufferUpdate)")
@@ -104,6 +105,13 @@ private extension VNCConnection {
 		return { rectangle in
 			try await transport.receiveUnknownRectangle(.init(rectangle))
 		}
+	}
+
+	/// Where the transport places rectangles that carry pixels; nil without a transport.
+	var rectangleOrigin: ((VNCProtocol.Rectangle) -> VNCPoint)? {
+		guard let transport else { return nil }
+
+		return { transport.origin(of: .init($0)) }
 	}
 
 	func handleSetColourMapEntriesMessage() async throws {

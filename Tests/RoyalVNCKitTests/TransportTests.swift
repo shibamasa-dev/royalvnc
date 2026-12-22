@@ -104,6 +104,45 @@ final class TransportTests: XCTestCase {
 		XCTAssertEqual(session.updatedRegions, [[0, 0, 1, 1]])
 	}
 
+	func testRectanglesCountFromTheOriginTheTransportGives() throws {
+		let transport = ScriptedTransport(script: Self.appleHandshakeWithoutAuthentication)
+		transport.setup = { _ in true }
+		transport.origin = { header in
+			header.width == 2 ? .init(x: 10, y: 20) : header.width == 3 ? .init(x: 62, y: 0) : .zero
+		}
+
+		let session = Session(transport: transport)
+		session.waitForWrites(self) { $0.framebufferUpdateRequests >= 1 }
+
+		// Raw 2×1 at (0, 0) placed at (10, 20), a CopyRect of it to (0, 4) of the same origin, Raw 1×1 at (0, 0)
+		// left where it is, then Raw and RRE 3×1 that would reach past the right edge of the 64 pixels. The one
+		// subrectangle of the RRE, 1×1 at its left, would fit.
+		var update = Data([0x00, 0x00, 0x00, 0x05])
+		update += Self.rectangleHeader(width: 2, height: 1, encoding: 0) + Data([1, 2, 3, 0, 4, 5, 6, 0])
+		update += Self.rectangleHeader(y: 4, width: 2, height: 1, encoding: 1) + Data([0, 0, 0, 0])
+		update += Self.rectangleHeader(width: 1, height: 1, encoding: 0) + Data([7, 8, 9, 0])
+		update += Self.rectangleHeader(width: 3, height: 1, encoding: 0) + Data(repeating: 0xEE, count: 12)
+		update += Self.rectangleHeader(width: 3, height: 1, encoding: 2)
+			+ Data([0, 0, 0, 1]) + Data(repeating: 0xEE, count: 8) + Data([0, 0, 0, 0, 0, 1, 0, 1])
+		transport.receive(update)
+
+		session.waitForWrites(self) { $0.framebufferUpdateRequests >= 2 }
+		let framebuffer = try XCTUnwrap(session.framebuffer)
+
+		func pixels(x: Int, y: Int, count: Int) -> [UInt8] {
+			let start = framebuffer.surfaceAddress.advanced(by: (y * Int(Self.width) + x) * 4)
+
+			return [UInt8](UnsafeRawBufferPointer(start: start, count: count * 4))
+		}
+
+		XCTAssertEqual(pixels(x: 10, y: 20, count: 2), [1, 2, 3, 255, 4, 5, 6, 255])
+		XCTAssertEqual(pixels(x: 10, y: 24, count: 2), [1, 2, 3, 255, 4, 5, 6, 255])
+		XCTAssertEqual(pixels(x: 0, y: 0, count: 1), [7, 8, 9, 255])
+		XCTAssertFalse(pixels(x: 0, y: 0, count: Int(Self.width) * Int(Self.height)).contains(0xEE))
+		XCTAssertEqual(session.updatedRegions, [[10, 20, 2, 1], [10, 24, 2, 1], [0, 0, 1, 1]])
+		session.close()
+	}
+
 	func testFailsOnAnUnknownEncodingWhenTheTransportDeclines() throws {
 		let transport = ScriptedTransport(script: Self.appleHandshakeWithoutAuthentication)
 		transport.setup = { _ in true }
@@ -178,8 +217,8 @@ private extension TransportTests {
 		return Data("RFB 003.889\n".utf8) + securityNoneAndResultOK + serverInit
 	}
 
-	static func rectangleHeader(width: UInt16, height: UInt16, encoding: Int32) -> Data {
-		var data = Data([0x00, 0x00, 0x00, 0x00])
+	static func rectangleHeader(y: UInt8 = 0, width: UInt16, height: UInt16, encoding: Int32) -> Data {
+		var data = Data([0x00, 0x00, 0x00, y])
 		data.append(contentsOf: [UInt8(width >> 8), UInt8(width & 0xff), UInt8(height >> 8), UInt8(height & 0xff)])
 		data.append(contentsOf: withUnsafeBytes(of: encoding.bigEndian, Array.init))
 
@@ -232,6 +271,7 @@ private final class ScriptedTransport: VNCTransport {
 	var setup: ((VNCAppleScreenSharingSetup) async throws -> Bool)?
 	var unknownRectangle: ((VNCRectangleHeader) async throws -> Bool)?
 	var unknownMessage: ((UInt8) async throws -> Bool)?
+	var origin: ((VNCRectangleHeader) -> VNCPoint)?
 	var onWrite: ((Data) -> Void)?
 
 	private let lock = NSLock()
@@ -330,6 +370,10 @@ private final class ScriptedTransport: VNCTransport {
 		try await unknownRectangle?(header) ?? false
 	}
 
+	func origin(of header: VNCRectangleHeader) -> VNCPoint {
+		origin?(header) ?? .zero
+	}
+
 	func receiveUnknownMessage(type: UInt8) async throws -> Bool {
 		try await unknownMessage?(type) ?? false
 	}
@@ -358,6 +402,8 @@ private final class Session: NSObject, VNCConnectionDelegate {
 	var updatedRegions: [[UInt16]] {
 		lock.withLock { _updatedRegions }
 	}
+
+	var framebuffer: VNCFramebuffer? { connection.framebuffer }
 
 	init(transport: ScriptedTransport) {
 		self.transport = transport

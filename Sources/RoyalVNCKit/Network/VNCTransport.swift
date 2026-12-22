@@ -50,6 +50,14 @@ public protocol VNCTransport: AnyObject {
 	/// Returns false unless implemented.
 	func receiveUnknownRectangle(_ header: VNCRectangleHeader) async throws -> Bool
 
+	/// Called with the header of every FramebufferUpdate rectangle that carries pixels, before it is decoded.
+	///
+	/// Returns the point of the framebuffer the rectangle's coordinates count from. macOS Screen Sharing sends
+	/// a single display (SetDisplay without "combine") from (0, 0); a transport that selected one returns the
+	/// display's place in the framebuffer. The source of a CopyRect counts from the same point. A rectangle that
+	/// does not fit in the framebuffer there is read, but neither drawn nor reported as an update. Returns (0, 0) unless implemented.
+	func origin(of header: VNCRectangleHeader) -> VNCPoint
+
 	/// Called after the type byte of a server message RoyalVNCKit does not know.
 	///
 	/// Read the rest of the message from this transport and return true to go on with the next message.
@@ -62,6 +70,8 @@ public extension VNCTransport {
 	func sendAppleScreenSharingSetup(_ setup: VNCAppleScreenSharingSetup) async throws -> Bool { false }
 
 	func receiveUnknownRectangle(_ header: VNCRectangleHeader) async throws -> Bool { false }
+
+	func origin(of header: VNCRectangleHeader) -> VNCPoint { .zero }
 
 	func receiveUnknownMessage(type: UInt8) async throws -> Bool { false }
 }

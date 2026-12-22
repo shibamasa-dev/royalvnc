@@ -67,3 +67,13 @@ extension VNCRegion: CustomStringConvertible {
         "\(location); \(size)"
     }
 }
+
+extension VNCRegion {
+	/// The region moved by `origin`. A coordinate past 65535 stays there, which is outside every framebuffer.
+	func offset(by origin: VNCPoint) -> Self {
+		.init(x: UInt16(clamping: Int(x) + Int(origin.x)),
+			  y: UInt16(clamping: Int(y) + Int(origin.y)),
+			  width: width,
+			  height: height)
+	}
+}
