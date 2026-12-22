@@ -18,6 +18,7 @@ extension VNCProtocol.FramebufferUpdate {
 						framebuffer: VNCFramebuffer,
 						encodings: Encodings,
 						unknownRectangleHandler: ((VNCProtocol.Rectangle) async throws -> Bool)?,
+						rectangleOrigin: ((VNCProtocol.Rectangle) -> VNCPoint)?,
 						logger: VNCLogger) async throws -> Self {
 		try await connection.readPadding()
 		let numberOfRectangles = try await connection.readUInt16()
@@ -58,6 +59,8 @@ extension VNCProtocol.FramebufferUpdate {
 
 			if let frameEncoding = encoding as? VNCFrameEncoding {
 				logger.logDebug("Decoding frame rectangle \(idx + 1)/\(numberOfRectangles)")
+
+				framebuffer.updateOrigin = rectangleOrigin?(rectangle) ?? .zero
 
 				try await frameEncoding.decodeRectangle(rectangle,
 														framebuffer: framebuffer,
